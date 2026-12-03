@@ -60,12 +60,30 @@ def read_root():
     return {"message": "Hello FastAPI"}
 
 @app.get("/notes", response_model=list[Note])
-def get_notes():
-    logger.info("Obteniendo todas las notas")
+def get_notes(has_deadlined: bool | None = None):
+    logger.info("Obteniendo todas las notas según su estado")
+
     session = SessionLocal()
-    notes = session.query(NoteDB).all()
+    if has_deadlined is True:
+        notes = session.query(NoteDB).filter(NoteDB.deadline < date.today()).all()
+    elif has_deadlined is False:
+        notes = session.query(NoteDB).filter(NoteDB.deadline >= date.today()).all()
+    else:
+        notes = session.query(NoteDB).all()
     session.close()
     return [Note(title=note.title, content=note.content, deadline=note.deadline) for note in notes]
+
+@app.get("/notes/{title}", response_model=Note)
+def get_note(title: str):
+    logger.info(f"Obteniendo nota: {title}")
+
+    db = SessionLocal()
+    note_db = db.query(NoteDB).filter(NoteDB.title == title).first()
+    db.close()
+    if note_db is None:
+        raise HTTPException(status_code=404, detail="Nota no encontrada")
+
+    return Note(title=note_db.title, content=note_db.content, deadline=note_db.deadline)
 
 @app.post("/notes/")
 def create_note(note: Note):
@@ -105,3 +123,31 @@ def delete_note(title: str):
     db.close()
     logger.info(f"Nota eliminada: {title}")
     return {"msg": "Nota eliminada correctamente"}
+
+@app.put("/notes/{title}")
+def update_note(title: str, note: Note):
+    logger.info(f"Actualizando nota: {title}")
+
+    db = SessionLocal()
+    note_db = db.query(NoteDB).filter(NoteDB.title == title).first()
+    if note_db is None:
+        db.close()
+        raise HTTPException(status_code=204, detail="Nota no encontrada")
+
+    if note.title != title:
+        existing_note = db.query(NoteDB).filter(NoteDB.title == note.title).first()
+        if existing_note is not None:
+            db.close()
+            raise HTTPException(status_code=400, detail="El título ya lo usa otra nota")
+
+    note_db.title = note.title
+    note_db.content = note.content
+    note_db.deadline = note.deadline
+    db.commit()
+    db.refresh(note_db)
+    db.close()
+    logger.info(f"Nota actualizada: {note.title}")
+    return {
+        "msg": "Nota actualizada correctamente",
+        "nota": note
+    }
