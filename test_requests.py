@@ -19,6 +19,7 @@ if response.status_code == 200:
         print(f"Nota: {note['title']}, Contenido: {note['content']}, Fecha límite: {note['deadline']}, Completada: {note['completed']}")
 else:
     print(f"Error al obtener notas: {response.status_code}")
+assert response.status_code == 200 or response.status_code == 404, f"Error al obtener notas: {response.status_code}"
 
 # Create a new note, or discard if it already exists
 crazy_note = {
@@ -31,6 +32,7 @@ url_notes = URL_BASE + "/notes/"
 response = requests.post(url_notes, json=crazy_note)
 print(f"Código de respuesta: {response.status_code}")
 print(f"Respuesta: {response.json()}")
+assert response.status_code == 200 or response.status_code == 400, f"Error al obtener notas: {response.status_code}"
 
 # Delete a note
 url_notes = URL_BASE + "/notes/Drink"
