@@ -1,12 +1,13 @@
 import logging
 
-from datetime import date
+from datetime import date                   
+import re
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from sqlalchemy import Column, Date, Integer, String, Boolean, create_engine
+from sqlalchemy import Column, Date, String, Boolean, create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.ext.declarative import declarative_base
@@ -23,6 +24,16 @@ app = FastAPI(
     version="1.0.0"
 )
 
+class Censor:
+    @staticmethod
+    def censor_text(text: str) -> str:
+        # Lista de palabras a censurar
+        censored_words = ["teta", "culo", "pedro"]
+        # Expresión regular para encontrar las palabras censuradas
+        pattern = re.compile(r'\b(' + '|'.join(censored_words) + r')\b', re.IGNORECASE)
+        # Reemplaza las palabras censuradas con asteriscos
+        return pattern.sub(lambda x: '*' * len(x.group()), text)
+
 DATABASE_URL = "sqlite:///./usuarios.db"
 engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
@@ -34,6 +45,7 @@ class NoteDB(Base):
     title = Column(String, primary_key=True, index=True)
     content = Column(String, nullable=False)
     deadline = Column(Date, nullable=False, default=date.today())
+    completed = Column(Boolean, nullable=False, default=False)
 
 Base.metadata.create_all(bind=engine)
 
@@ -41,6 +53,7 @@ class Note(BaseModel):
     title: str = Field(default="Nueva nota")
     content: str = Field(default="Pendiente")
     deadline: date = Field(default=date.today())
+    completed: bool = Field(default=False)
 
     @field_validator("title")
     def validate_title(cls, value):
@@ -52,7 +65,7 @@ class Note(BaseModel):
     def validate_content(cls, value):
         if not value:
             raise ValueError("El contenido no puede estar vacío")
-        return value
+        return Censor.censor_text(value)
 
 @app.get("/")
 def read_root():
@@ -60,18 +73,21 @@ def read_root():
     return {"message": "Hello FastAPI"}
 
 @app.get("/notes", response_model=list[Note])
-def get_notes(has_deadlined: bool | None = None):
+def get_notes(is_completed: bool | None = False, has_deadlined: bool | None = None):
     logger.info("Obteniendo todas las notas según su estado")
 
     session = SessionLocal()
+    query = session.query(NoteDB)
+    if is_completed is not None:
+        query = query.filter(NoteDB.completed == is_completed)
     if has_deadlined is True:
-        notes = session.query(NoteDB).filter(NoteDB.deadline < date.today()).all()
+        notes = query.filter(NoteDB.deadline < date.today()).all()
     elif has_deadlined is False:
-        notes = session.query(NoteDB).filter(NoteDB.deadline >= date.today()).all()
+        notes = query.filter(NoteDB.deadline >= date.today()).all()
     else:
-        notes = session.query(NoteDB).all()
+        notes = query.all()
     session.close()
-    return [Note(title=note.title, content=note.content, deadline=note.deadline) for note in notes]
+    return [Note(title=note.title, content=note.content, deadline=note.deadline, completed=note.completed) for note in notes]
 
 @app.get("/notes/{title}", response_model=Note)
 def get_note(title: str):
@@ -83,7 +99,7 @@ def get_note(title: str):
     if note_db is None:
         raise HTTPException(status_code=404, detail="Nota no encontrada")
 
-    return Note(title=note_db.title, content=note_db.content, deadline=note_db.deadline)
+    return Note(title=note_db.title, content=note_db.content, deadline=note_db.deadline, completed=note_db.completed)
 
 @app.post("/notes/")
 def create_note(note: Note):
@@ -97,7 +113,7 @@ def create_note(note: Note):
         db.close()
         raise HTTPException(status_code=400, detail="El título ya está registrado")
 
-    note_db = NoteDB(title=note.title, content=note.content, deadline=note.deadline)
+    note_db = NoteDB(title=note.title, content=note.content, deadline=note.deadline, completed=note.completed)
     db.add(note_db)
     db.commit()
     db.refresh(note_db)
@@ -143,6 +159,7 @@ def update_note(title: str, note: Note):
     note_db.title = note.title
     note_db.content = note.content
     note_db.deadline = note.deadline
+    note_db.completed = note.completed
     db.commit()
     db.refresh(note_db)
     db.close()
